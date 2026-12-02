@@ -6,8 +6,7 @@
 <title>CRM Revenue Intelligence</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/prop-types/15.8.1/prop-types.min.js"></script>
-<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
 <style>
 /* ── tokens ── */
@@ -84,29 +83,32 @@ body { background: var(--bg); color: var(--text-1); font-family: 'Inter', -apple
 /* ── DQ ── */
 .dq { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--text-2);
       white-space: pre-wrap; line-height: 1.7; }
-
-/* ── tooltip ── */
-.custom-tooltip { background: var(--surface-2) !important; border: 1px solid var(--border) !important;
-                  border-radius: 8px !important; padding: 10px 14px !important; font-size: 0.78rem;
-                  box-shadow: 0 8px 32px rgba(0,0,0,0.4); }
-.custom-tooltip .label { color: var(--text-2); font-size: 0.7rem; margin-bottom: 4px; }
-.custom-tooltip .val { color: var(--text-1); font-weight: 600; }
-
-/* recharts overrides */
-.recharts-cartesian-grid line { stroke: var(--border) !important; }
-.recharts-text { fill: var(--text-3) !important; font-size: 11px !important; }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 </head>
 <body>
 <div id="root"></div>
-<script type="text/babel" data-type="module">
-const { useState, useEffect } = React;
-const { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-        ResponsiveContainer, Cell, Legend, Area, AreaChart, PieChart, Pie } = Recharts;
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
 
 const COLORS = ['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23','#9887ef','#eb6263'];
+
+/* ── Chart.js defaults ── */
+Chart.defaults.color = '#5c6378';
+Chart.defaults.borderColor = '#252a38';
+Chart.defaults.font.family = "'Inter', sans-serif";
+Chart.defaults.font.size = 11;
+Chart.defaults.plugins.legend.display = false;
+Chart.defaults.plugins.tooltip.backgroundColor = '#1a1e2a';
+Chart.defaults.plugins.tooltip.titleColor = '#8b92a5';
+Chart.defaults.plugins.tooltip.bodyColor = '#eaedf3';
+Chart.defaults.plugins.tooltip.borderColor = '#252a38';
+Chart.defaults.plugins.tooltip.borderWidth = 1;
+Chart.defaults.plugins.tooltip.cornerRadius = 8;
+Chart.defaults.plugins.tooltip.padding = 10;
+Chart.defaults.plugins.tooltip.boxPadding = 4;
+Chart.defaults.scale.grid = { color: '#252a38' };
 
 const fmt = (n) => {
   if (n == null) return '—';
@@ -117,19 +119,17 @@ const fmt = (n) => {
 const pct = (n) => n != null ? n + '%' : '—';
 const num = (n) => n != null ? n.toLocaleString() : '—';
 
-const ChartTooltip = ({ active, payload, label, valuePrefix = '', valueSuffix = '' }) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="custom-tooltip">
-      <div className="label">{label}</div>
-      {payload.map((p, i) => (
-        <div key={i} className="val" style={{ color: p.color || '#eaedf3' }}>
-          {p.name}: {valuePrefix}{typeof p.value === 'number' ? p.value.toLocaleString() : p.value}{valueSuffix}
-        </div>
-      ))}
-    </div>
-  );
-};
+/* ── Chart.js React wrapper ── */
+function CJ({ type, data, options, height }) {
+  const ref = useRef(null);
+  const chartRef = useRef(null);
+  useEffect(() => {
+    if (chartRef.current) chartRef.current.destroy();
+    chartRef.current = new Chart(ref.current, { type, data, options });
+    return () => { if (chartRef.current) chartRef.current.destroy(); };
+  }, [type, JSON.stringify(data)]);
+  return React.createElement('canvas', { ref, style: { maxHeight: height || 280 } });
+}
 
 function KPI({ label, value, sub, color }) {
   return (
@@ -143,12 +143,13 @@ function KPI({ label, value, sub, color }) {
 
 function OverviewTab({ d }) {
   const k = d.kpis;
+  const tickFmt = (v) => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3)+'K' : v;
   return (
     <>
       <div className="kpis">
-        <KPI label="Total Revenue" value={fmt(k.total_revenue)} color="var(--green)" sub={`${k.won} deals won`} />
-        <KPI label="Open Pipeline" value={fmt(k.open_pipeline)} color="var(--s1)" sub={`${k.open_deals} deals open`} />
-        <KPI label="Win Rate" value={pct(k.win_rate)} color="var(--green)" sub={`${k.won} / ${k.won + k.lost} closed`} />
+        <KPI label="Total Revenue" value={fmt(k.total_revenue)} color="var(--green)" sub={k.won + ' deals won'} />
+        <KPI label="Open Pipeline" value={fmt(k.open_pipeline)} color="var(--s1)" sub={k.open_deals + ' deals open'} />
+        <KPI label="Win Rate" value={pct(k.win_rate)} color="var(--green)" sub={k.won + ' / ' + (k.won + k.lost) + ' closed'} />
         <KPI label="Avg Sales Cycle" value={k.avg_cycle + ' days'} sub="Creation to close (won)" />
         <KPI label="Deals Lost" value={num(k.lost)} color="var(--red)" />
         <KPI label="Stalled Deals" value={num(k.stalled)} color="var(--yellow)" sub="No activity 30+ days" />
@@ -157,57 +158,50 @@ function OverviewTab({ d }) {
       <div className="grid">
         <div className="card">
           <h2>Monthly Won Revenue</h2>
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={d.revenue_by_month} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} strokeDasharray="" />
-              <XAxis dataKey="month" tick={{ fontSize: 11 }} interval={2} />
-              <YAxis tickFormatter={v => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3)+'K' : v} />
-              <Tooltip content={<ChartTooltip valuePrefix="$" />} />
-              <Bar dataKey="revenue" name="Revenue" fill="#338ced" radius={[4,4,0,0]} maxBarSize={24} />
-            </BarChart>
-          </ResponsiveContainer>
+          <CJ type="bar" height={280} data={{
+            labels: d.revenue_by_month.map(r => r.month),
+            datasets: [{ data: d.revenue_by_month.map(r => r.revenue), backgroundColor: '#338ced',
+                         borderRadius: 4, maxBarThickness: 24 }]
+          }} options={{
+            scales: { x: { grid: { display: false } }, y: { ticks: { callback: tickFmt } } },
+            plugins: { tooltip: { callbacks: { label: ctx => '$' + ctx.parsed.y.toLocaleString() } } }
+          }} />
         </div>
 
         <div className="card">
           <h2>Pipeline Value Over Time</h2>
-          <ResponsiveContainer width="100%" height={280}>
-            <AreaChart data={d.pipeline_over_time} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="snapshot_date" tick={{ fontSize: 11 }} interval={3} />
-              <YAxis tickFormatter={v => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3)+'K' : v} />
-              <Tooltip content={<ChartTooltip valuePrefix="$" />} />
-              <Area type="monotone" dataKey="pipeline_value" name="Pipeline" stroke="#338ced"
-                    fill="rgba(51,140,237,0.1)" strokeWidth={2} dot={false} />
-            </AreaChart>
-          </ResponsiveContainer>
+          <CJ type="line" height={280} data={{
+            labels: d.pipeline_over_time.map(r => r.snapshot_date),
+            datasets: [{ data: d.pipeline_over_time.map(r => r.pipeline_value),
+                         borderColor: '#338ced', backgroundColor: 'rgba(51,140,237,0.08)',
+                         fill: true, tension: 0.3, borderWidth: 2, pointRadius: 0 }]
+          }} options={{
+            scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+                      y: { ticks: { callback: tickFmt } } },
+            plugins: { tooltip: { callbacks: { label: ctx => '$' + ctx.parsed.y.toLocaleString() } } }
+          }} />
         </div>
 
         <div className="card">
           <h2>Conversion Funnel</h2>
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={d.conversions} layout="vertical" margin={{ top: 8, right: 40, bottom: 0, left: 10 }}>
-              <CartesianGrid horizontal={false} />
-              <XAxis type="number" />
-              <YAxis type="category" dataKey="stage" width={90} tick={{ fontSize: 11 }} />
-              <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="deals_reached" name="Deals" radius={[0,4,4,0]} maxBarSize={20}>
-                {d.conversions.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          <CJ type="bar" height={280} data={{
+            labels: d.conversions.map(r => r.stage),
+            datasets: [{ data: d.conversions.map(r => r.deals_reached),
+                         backgroundColor: COLORS.slice(0, d.conversions.length),
+                         borderRadius: 4, maxBarThickness: 20 }]
+          }} options={{ indexAxis: 'y', scales: { x: { grid: { display: false } } } }} />
         </div>
 
         <div className="card">
           <h2>Open Pipeline by Stage</h2>
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={d.pipeline_by_stage} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="stage" tick={{ fontSize: 11 }} />
-              <YAxis tickFormatter={v => v >= 1e3 ? (v/1e3)+'K' : v} />
-              <Tooltip content={<ChartTooltip valuePrefix="$" />} />
-              <Bar dataKey="value" name="Value" fill="#00a888" radius={[4,4,0,0]} maxBarSize={24} />
-            </BarChart>
-          </ResponsiveContainer>
+          <CJ type="bar" height={280} data={{
+            labels: d.pipeline_by_stage.map(r => r.stage),
+            datasets: [{ data: d.pipeline_by_stage.map(r => r.value), backgroundColor: '#00a888',
+                         borderRadius: 4, maxBarThickness: 24 }]
+          }} options={{
+            scales: { x: { grid: { display: false } }, y: { ticks: { callback: tickFmt } } },
+            plugins: { tooltip: { callbacks: { label: ctx => '$' + ctx.parsed.y.toLocaleString() } } }
+          }} />
         </div>
       </div>
     </>
@@ -220,32 +214,29 @@ function SourcesTab({ d }) {
     <div className="grid">
       <div className="card">
         <h2>Win Rate by Lead Source</h2>
-        <ResponsiveContainer width="100%" height={300}>
-          <BarChart data={d.source_roi} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} />
-            <XAxis dataKey="lead_source" tick={{ fontSize: 11 }} />
-            <YAxis tickFormatter={v => v + '%'} />
-            <Tooltip content={<ChartTooltip valueSuffix="%" />} />
-            <Bar dataKey="win_rate_pct" name="Win Rate" radius={[4,4,0,0]} maxBarSize={24}>
-              {d.source_roi.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
+        <CJ type="bar" height={300} data={{
+          labels: d.source_roi.map(r => r.lead_source),
+          datasets: [{ data: d.source_roi.map(r => r.win_rate_pct),
+                       backgroundColor: COLORS.slice(0, d.source_roi.length),
+                       borderRadius: 4, maxBarThickness: 24 }]
+        }} options={{
+          scales: { x: { grid: { display: false } }, y: { ticks: { callback: v => v + '%' } } },
+          plugins: { tooltip: { callbacks: { label: ctx => ctx.parsed.y + '%' } } }
+        }} />
       </div>
 
       <div className="card">
         <h2>Revenue by Segment</h2>
-        <ResponsiveContainer width="100%" height={300}>
-          <BarChart data={d.segment} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} />
-            <XAxis dataKey="segment" tick={{ fontSize: 11 }} />
-            <YAxis tickFormatter={v => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3)+'K' : v} />
-            <Tooltip content={<ChartTooltip valuePrefix="$" />} />
-            <Bar dataKey="revenue" name="Revenue" radius={[4,4,0,0]} maxBarSize={24}>
-              {d.segment.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
+        <CJ type="bar" height={300} data={{
+          labels: d.segment.map(r => r.segment),
+          datasets: [{ data: d.segment.map(r => r.revenue),
+                       backgroundColor: COLORS.slice(0, d.segment.length),
+                       borderRadius: 4, maxBarThickness: 24 }]
+        }} options={{
+          scales: { x: { grid: { display: false } },
+                    y: { ticks: { callback: v => v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3)+'K' : v } } },
+          plugins: { tooltip: { callbacks: { label: ctx => '$' + ctx.parsed.y.toLocaleString() } } }
+        }} />
       </div>
 
       <div className="card full">
@@ -266,9 +257,9 @@ function SourcesTab({ d }) {
                 <td><span style={{ display:'inline-block', width:8, height:8, borderRadius:4, background: COLORS[i], marginRight:8 }} />{r.lead_source}</td>
                 <td className="num">{r.total_deals}</td>
                 <td className="num">{r.deals_won}</td>
-                <td className="num"><span className={`badge ${r.win_rate_pct >= 20 ? 'green' : r.win_rate_pct >= 10 ? 'yellow' : 'red'}`}>{pct(r.win_rate_pct)}</span></td>
+                <td className="num"><span className={'badge ' + (r.win_rate_pct >= 20 ? 'green' : r.win_rate_pct >= 10 ? 'yellow' : 'red')}>{pct(r.win_rate_pct)}</span></td>
                 <td className="num">{fmt(r.total_won_revenue)}</td>
-                <td className="bar-cell"><div className="inline-bar" style={{ width: `${(r.total_won_revenue/maxRev)*100}%`, background: COLORS[i] }} /></td>
+                <td className="bar-cell"><div className="inline-bar" style={{ width: (r.total_won_revenue/maxRev)*100 + '%', background: COLORS[i] }} /></td>
                 <td className="num">{r.total_spend ? fmt(r.total_spend) : '—'}</td>
                 <td className="num">{r.revenue_to_spend_ratio ? r.revenue_to_spend_ratio + 'x' : '—'}</td>
                 <td className="num">{r.cost_per_won_deal ? fmt(r.cost_per_won_deal) : '—'}</td>
@@ -306,9 +297,9 @@ function RepsTab({ d }) {
               <td className="num" style={{ color: 'var(--green)' }}>{r.deals_won}</td>
               <td className="num" style={{ color: 'var(--red)' }}>{r.deals_lost}</td>
               <td className="num">{r.deals_open}</td>
-              <td className="num"><span className={`badge ${r.win_rate_pct >= 20 ? 'green' : r.win_rate_pct >= 10 ? 'yellow' : 'red'}`}>{pct(r.win_rate_pct)}</span></td>
+              <td className="num"><span className={'badge ' + (r.win_rate_pct >= 20 ? 'green' : r.win_rate_pct >= 10 ? 'yellow' : 'red')}>{pct(r.win_rate_pct)}</span></td>
               <td className="num" style={{ fontWeight: 600 }}>{fmt(r.total_won_revenue)}</td>
-              <td className="bar-cell"><div className="inline-bar" style={{ width: `${(r.total_won_revenue/maxRev)*100}%` }} /></td>
+              <td className="bar-cell"><div className="inline-bar" style={{ width: (r.total_won_revenue/maxRev)*100 + '%' }} /></td>
               <td className="num">{r.avg_cycle_days_won || '—'}d</td>
               <td className="num">{r.stalled_deals > 0 ? <span className="badge yellow">{r.stalled_deals}</span> : '0'}</td>
             </tr>
@@ -350,7 +341,7 @@ function App() {
     <>
       <div className="header">
         <h1>CRM Revenue Intelligence</h1>
-        <p>Pipeline analytics · Synthetic data as of 2026-11-30</p>
+        <p>Pipeline analytics &middot; Synthetic data as of 2026-11-30</p>
         <span className="tag">DATA ENGINEERING PORTFOLIO</span>
       </div>
 
