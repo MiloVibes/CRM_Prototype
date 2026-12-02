@@ -259,9 +259,16 @@ def build_dashboard(db_path: Path = WAREHOUSE_PATH, out_dir: Path = REPORTS_DIR)
     html = DASHBOARD_HTML.replace("__DATA__", json.dumps(data, default=str))
     out = out_dir / "dashboard.html"
     out.write_text(html)
+
+    # Also write data.json for the React dashboard in docs/
+    docs_dir = Path(__file__).resolve().parents[2] / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    (docs_dir / "data.json").write_text(json.dumps(data, default=str))
+
     return out
 
 
 if __name__ == "__main__":
     p = build_dashboard()
     print(f"Dashboard written to {p}")
+    print(f"React dashboard data written to docs/data.json")

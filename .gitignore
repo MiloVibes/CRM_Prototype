@@ -5,3 +5,4 @@ data/
 reports/
 *.db
 .env
+node_modules/
