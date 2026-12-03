@@ -6,7 +6,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-from . import WAREHOUSE_PATH, REPORTS_DIR
+from . import WAREHOUSE_PATH, REPORTS_DIR, SQL_DIR
+from .lineage import export_lineage
+from .anomalies import export_anomalies, anomaly_summary
 
 
 def _query(con: sqlite3.Connection, sql: str) -> list[dict]:
@@ -92,6 +94,13 @@ def export_dashboard_data(db_path: Path = WAREHOUSE_PATH) -> dict:
     data["dq_report"] = dq_path.read_text() if dq_path.exists() else "No DQ report found."
 
     con.close()
+
+    # Column-level lineage
+    data["lineage"] = export_lineage(SQL_DIR)
+
+    # Anomaly detection
+    data["anomalies"] = export_anomalies(db_path)
+
     return data
 
 

@@ -83,6 +83,52 @@ body { background: var(--bg); color: var(--text-1); font-family: 'Inter', -apple
 /* ── DQ ── */
 .dq { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--text-2);
       white-space: pre-wrap; line-height: 1.7; }
+
+/* ── Lineage ── */
+.lineage-container { position: relative; overflow-x: auto; padding: 8px 0; }
+.lineage-layer { margin-bottom: 20px; }
+.lineage-layer-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em;
+                       color: var(--text-3); font-weight: 700; margin-bottom: 10px; padding-left: 4px; }
+.lineage-tables { display: flex; flex-wrap: wrap; gap: 12px; }
+.lineage-table { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+                 padding: 14px 16px; min-width: 170px; max-width: 260px; cursor: pointer;
+                 transition: border-color 0.15s, box-shadow 0.15s; }
+.lineage-table:hover { border-color: var(--s1); }
+.lineage-table.selected { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1), 0 4px 16px rgba(51,140,237,0.15); }
+.lineage-table .lt-name { font-size: 0.78rem; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.lineage-table .lt-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.lineage-table .lt-cols { font-size: 0.68rem; color: var(--text-3); line-height: 1.6; }
+.lineage-table .lt-cols .highlighted { color: var(--s1); font-weight: 500; }
+
+/* lineage edge canvas */
+.lineage-edges { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+/* ── Anomaly Alerts ── */
+.alert-summary { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+.alert-count { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+               padding: 14px 20px; min-width: 120px; text-align: center; }
+.alert-count .ac-num { font-size: 1.5rem; font-weight: 700; }
+.alert-count .ac-label { font-size: 0.68rem; color: var(--text-3); text-transform: uppercase;
+                         letter-spacing: 0.06em; margin-top: 2px; }
+.alert-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+              padding: 18px 20px; margin-bottom: 10px; }
+.alert-card .ac-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.alert-card .ac-badge { font-size: 0.68rem; font-weight: 700; padding: 3px 10px; border-radius: 6px;
+                        letter-spacing: 0.03em; }
+.alert-card .ac-badge.CRITICAL { background: rgba(235,98,99,0.15); color: var(--red); }
+.alert-card .ac-badge.WARNING { background: rgba(210,142,5,0.15); color: var(--yellow); }
+.alert-card .ac-badge.INFO { background: rgba(51,140,237,0.15); color: var(--s1); }
+.alert-card .ac-title { font-size: 0.82rem; font-weight: 600; }
+.alert-card .ac-detail { font-size: 0.75rem; color: var(--text-2); line-height: 1.6; }
+.alert-card .ac-metrics { display: flex; gap: 20px; margin-top: 10px; }
+.alert-card .ac-metric { font-size: 0.72rem; color: var(--text-3); }
+.alert-card .ac-metric strong { color: var(--text-1); font-weight: 600; }
+.alert-filter { display: flex; gap: 6px; margin-bottom: 16px; }
+.alert-filter button { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
+                       font-size: 0.72rem; font-weight: 500; padding: 6px 14px; border-radius: 8px;
+                       cursor: pointer; transition: all 0.15s; }
+.alert-filter button:hover { border-color: var(--text-3); }
+.alert-filter button.active { background: rgba(51,140,237,0.1); border-color: var(--s1); color: var(--s1); }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
@@ -109,6 +155,13 @@ Chart.defaults.plugins.tooltip.cornerRadius = 8;
 Chart.defaults.plugins.tooltip.padding = 10;
 Chart.defaults.plugins.tooltip.boxPadding = 4;
 Chart.defaults.scale.grid = { color: '#252a38' };
+
+const _layer = (tbl) => {
+  if (tbl.startsWith('raw_')) return 'raw';
+  if (tbl.startsWith('stg_') || tbl.startsWith('dim_')) return 'staging';
+  if (tbl.startsWith('fact_')) return 'mart';
+  return 'other';
+};
 
 const fmt = (n) => {
   if (n == null) return '—';
@@ -320,6 +373,219 @@ function DQTab({ d }) {
   );
 }
 
+function LineageTab({ d }) {
+  const [selected, setSelected] = useState(null);
+  const lineage = d.lineage || { tables: [], edges: [], nodes: [] };
+
+  const layerColors = { raw: '#e76624', staging: '#338ced', mart: '#00a888' };
+  const layerLabels = { raw: 'Raw (Ingested)', staging: 'Staging & Dimensions', mart: 'Mart (Analytics)' };
+  const layers = ['raw', 'staging', 'mart'];
+
+  // Build lookup for connected tables
+  const getConnections = (tableName) => {
+    if (!tableName) return { upstream: new Set(), downstream: new Set(), cols: new Set() };
+    const upstream = new Set();
+    const downstream = new Set();
+    const highlightedCols = new Set();
+
+    lineage.edges.forEach(e => {
+      const srcTbl = e.source.split('.')[0];
+      const tgtTbl = e.target.split('.')[0];
+      const srcCol = e.source.split('.')[1];
+      const tgtCol = e.target.split('.')[1];
+
+      if (srcTbl === tableName) {
+        downstream.add(tgtTbl);
+        highlightedCols.add(e.source);
+        highlightedCols.add(e.target);
+      }
+      if (tgtTbl === tableName) {
+        upstream.add(srcTbl);
+        highlightedCols.add(e.source);
+        highlightedCols.add(e.target);
+      }
+    });
+    return { upstream, downstream, cols: highlightedCols };
+  };
+
+  const conns = getConnections(selected);
+
+  const isHighlighted = (tblName) => {
+    if (!selected) return false;
+    return tblName === selected || conns.upstream.has(tblName) || conns.downstream.has(tblName);
+  };
+
+  const tablesByLayer = {};
+  layers.forEach(l => {
+    tablesByLayer[l] = lineage.tables.filter(t => t.layer === l).sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  const stats = {
+    tables: lineage.tables.length,
+    columns: lineage.nodes.length,
+    edges: lineage.edges.length,
+  };
+
+  return (
+    <>
+      <div className="kpis" style={{ marginBottom: 24 }}>
+        <KPI label="Tables Tracked" value={stats.tables} color="var(--s1)" />
+        <KPI label="Column Nodes" value={stats.columns} color="var(--s3)" />
+        <KPI label="Lineage Edges" value={stats.edges} color="var(--s2)" />
+        <KPI label="Data Layers" value="3" sub="Raw → Staging → Mart" />
+      </div>
+
+      <div className="card full" style={{ marginBottom: 14 }}>
+        <h2>Column-Level Lineage Graph</h2>
+        <p style={{ fontSize: '0.75rem', color: 'var(--text-3)', marginBottom: 16 }}>
+          Click a table to highlight its upstream sources and downstream consumers.
+          {selected && <span> Showing lineage for <strong style={{ color: 'var(--s1)' }}>{selected}</strong>.
+            <button onClick={() => setSelected(null)} style={{ background:'none', border:'none', color:'var(--red)', cursor:'pointer', marginLeft:8, fontSize:'0.75rem' }}>Clear</button>
+          </span>}
+        </p>
+
+        <div className="lineage-container">
+          {layers.map(layer => (
+            <div key={layer} className="lineage-layer">
+              <div className="lineage-layer-label" style={{ color: layerColors[layer] }}>
+                {layerLabels[layer]} ({tablesByLayer[layer].length} tables)
+              </div>
+              <div className="lineage-tables">
+                {tablesByLayer[layer].map(tbl => {
+                  const dimmed = selected && !isHighlighted(tbl.name);
+                  return (
+                    <div key={tbl.name}
+                         className={'lineage-table' + (selected === tbl.name ? ' selected' : '')}
+                         style={{ opacity: dimmed ? 0.3 : 1 }}
+                         onClick={() => setSelected(selected === tbl.name ? null : tbl.name)}>
+                      <div className="lt-name">
+                        <span className="lt-dot" style={{ background: layerColors[layer] }} />
+                        {tbl.name}
+                      </div>
+                      <div className="lt-cols">
+                        {(tbl.columns || []).map(col => {
+                          const colId = tbl.name + '.' + col;
+                          const isColHL = conns.cols.has(colId);
+                          return <div key={col} className={isColHL ? 'highlighted' : ''}>{col}</div>;
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {selected && (
+        <div className="grid">
+          <div className="card">
+            <h2>Upstream Sources</h2>
+            {conns.upstream.size === 0
+              ? <p style={{ color: 'var(--text-3)', fontSize: '0.78rem' }}>No upstream tables (this is a raw source)</p>
+              : [...conns.upstream].map(t => (
+                  <div key={t} style={{ padding: '6px 0', fontSize: '0.78rem', display:'flex', alignItems:'center', gap:8 }}>
+                    <span className="lt-dot" style={{ background: layerColors[_layer(t)], width:6, height:6, borderRadius:3, display:'inline-block' }} />
+                    <span style={{ cursor:'pointer', color:'var(--s1)' }} onClick={() => setSelected(t)}>{t}</span>
+                  </div>
+                ))
+            }
+          </div>
+          <div className="card">
+            <h2>Downstream Consumers</h2>
+            {conns.downstream.size === 0
+              ? <p style={{ color: 'var(--text-3)', fontSize: '0.78rem' }}>No downstream consumers</p>
+              : [...conns.downstream].map(t => (
+                  <div key={t} style={{ padding: '6px 0', fontSize: '0.78rem', display:'flex', alignItems:'center', gap:8 }}>
+                    <span style={{ width:6, height:6, borderRadius:3, display:'inline-block', background: layerColors[_layer(t)] }} />
+                    <span style={{ cursor:'pointer', color:'var(--s1)' }} onClick={() => setSelected(t)}>{t}</span>
+                  </div>
+                ))
+            }
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AlertsTab({ d }) {
+  const anomalies = d.anomalies || [];
+  const [filter, setFilter] = useState('ALL');
+
+  const counts = { CRITICAL: 0, WARNING: 0, INFO: 0 };
+  anomalies.forEach(a => { counts[a.severity] = (counts[a.severity] || 0) + 1; });
+
+  const filtered = filter === 'ALL' ? anomalies : anomalies.filter(a => a.severity === filter);
+
+  const categoryIcons = {
+    stale_pipeline: '⏱',       // stopwatch
+    revenue_concentration: '⚠', // warning
+    rep_performance_shift: '\u{1F4C9}', // chart decreasing (may not render everywhere)
+    source_cost_spike: '\u{1F4B8}',
+    conversion_drop: '⬇',
+    suspicious_amounts: '\u{1F50D}',
+  };
+
+  return (
+    <>
+      <div className="alert-summary">
+        <div className="alert-count" style={{ borderColor: anomalies.length > 0 ? 'var(--red)' : 'var(--border)' }}>
+          <div className="ac-num" style={{ color: 'var(--text-1)' }}>{anomalies.length}</div>
+          <div className="ac-label">Total Alerts</div>
+        </div>
+        <div className="alert-count">
+          <div className="ac-num" style={{ color: 'var(--red)' }}>{counts.CRITICAL}</div>
+          <div className="ac-label">Critical</div>
+        </div>
+        <div className="alert-count">
+          <div className="ac-num" style={{ color: 'var(--yellow)' }}>{counts.WARNING}</div>
+          <div className="ac-label">Warnings</div>
+        </div>
+        <div className="alert-count">
+          <div className="ac-num" style={{ color: 'var(--s1)' }}>{counts.INFO}</div>
+          <div className="ac-label">Info</div>
+        </div>
+      </div>
+
+      <div className="alert-filter">
+        {['ALL', 'CRITICAL', 'WARNING', 'INFO'].map(f => (
+          <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
+            {f === 'ALL' ? 'All (' + anomalies.length + ')' : f + ' (' + (counts[f] || 0) + ')'}
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card full">
+          <p style={{ color: 'var(--text-3)', fontSize: '0.82rem', textAlign: 'center', padding: 30 }}>
+            {anomalies.length === 0 ? 'No anomalies detected — all clear!' : 'No alerts match the selected filter.'}
+          </p>
+        </div>
+      ) : (
+        filtered.map((a, i) => (
+          <div key={i} className="alert-card">
+            <div className="ac-header">
+              <span className={'ac-badge ' + a.severity}>{a.severity}</span>
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                {(a.category || '').replace(/_/g, ' ')}
+              </span>
+            </div>
+            <div className="ac-title">{a.title}</div>
+            <div className="ac-detail" style={{ marginTop: 6 }}>{a.detail}</div>
+            <div className="ac-metrics">
+              <div className="ac-metric">Actual: <strong>{a.metric_value}</strong></div>
+              <div className="ac-metric">Baseline: <strong>{a.baseline_value}</strong></div>
+              <div className="ac-metric">Entity: <strong>{a.affected_entity}</strong></div>
+            </div>
+          </div>
+        ))
+      )}
+    </>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('overview');
@@ -330,10 +596,13 @@ function App() {
 
   if (!data) return <div style={{ padding: 40, color: '#8b92a5' }}>Loading…</div>;
 
+  const anomalyCount = (data.anomalies || []).length;
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'sources', label: 'Sources & Segments' },
     { id: 'reps', label: 'Rep Leaderboard' },
+    { id: 'lineage', label: 'Lineage' },
+    { id: 'alerts', label: 'Alerts' + (anomalyCount > 0 ? ' (' + anomalyCount + ')' : '') },
     { id: 'dq', label: 'Data Quality' },
   ];
 
@@ -356,6 +625,8 @@ function App() {
       {tab === 'overview' && <OverviewTab d={data} />}
       {tab === 'sources' && <SourcesTab d={data} />}
       {tab === 'reps' && <RepsTab d={data} />}
+      {tab === 'lineage' && <LineageTab d={data} />}
+      {tab === 'alerts' && <AlertsTab d={data} />}
       {tab === 'dq' && <DQTab d={data} />}
     </>
   );

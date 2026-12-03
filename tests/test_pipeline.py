@@ -11,10 +11,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from crm_pipeline import WAREHOUSE_PATH, RAW_DIR
+from crm_pipeline import WAREHOUSE_PATH, RAW_DIR, SQL_DIR
 from crm_pipeline.generate import build, write_batches
 from crm_pipeline.ingest import connect, create_raw_tables, ingest_all, load_batch
 from crm_pipeline.transform import transform
+from crm_pipeline.lineage import build_lineage
+from crm_pipeline.anomalies import run_anomaly_detection, anomaly_summary
 
 
 # ---------- generation tests ----------
@@ -128,3 +130,81 @@ def test_conversion_funnel_monotonic(tmp_path):
     counts = [r[1] for r in rows]
     for i in range(1, len(counts)):
         assert counts[i] <= counts[i - 1], f"Funnel not monotonic at stage {rows[i][0]}: {counts}"
+
+
+# ---------- lineage tests ----------
+
+def test_lineage_parses_all_layers():
+    lineage = build_lineage(SQL_DIR)
+    table_names = {t["name"] for t in lineage["tables"]}
+
+    # Must have raw, staging, and mart tables
+    raw = [t for t in lineage["tables"] if t["layer"] == "raw"]
+    staging = [t for t in lineage["tables"] if t["layer"] == "staging"]
+    mart = [t for t in lineage["tables"] if t["layer"] == "mart"]
+
+    assert len(raw) >= 7, f"Expected >=7 raw tables, got {len(raw)}"
+    assert len(staging) >= 7, f"Expected >=7 staging tables, got {len(staging)}"
+    assert len(mart) >= 5, f"Expected >=5 mart tables, got {len(mart)}"
+
+    # Must have edges connecting layers
+    assert len(lineage["edges"]) > 0, "No lineage edges found"
+    assert len(lineage["nodes"]) > 50, f"Expected >50 column nodes, got {len(lineage['nodes'])}"
+
+
+def test_lineage_edges_reference_valid_nodes():
+    lineage = build_lineage(SQL_DIR)
+    node_ids = {n["id"] for n in lineage["nodes"]}
+    for edge in lineage["edges"]:
+        assert edge["source"] in node_ids, f"Edge source {edge['source']} not in node list"
+        assert edge["target"] in node_ids, f"Edge target {edge['target']} not in node list"
+
+
+# ---------- anomaly detection tests ----------
+
+def test_anomaly_detection_runs(tmp_path):
+    raw = tmp_path / "raw"
+    db = tmp_path / "test.db"
+    write_batches(out_dir=raw, seed=7)
+    ingest_all(raw_dir=raw, db_path=db)
+    transform(db_path=db)
+
+    anomalies = run_anomaly_detection(db_path=db)
+    assert isinstance(anomalies, list)
+    # Should find at least some anomalies with this seed
+    assert len(anomalies) > 0, "Expected at least 1 anomaly"
+
+
+def test_anomaly_severity_classification(tmp_path):
+    raw = tmp_path / "raw"
+    db = tmp_path / "test.db"
+    write_batches(out_dir=raw, seed=7)
+    ingest_all(raw_dir=raw, db_path=db)
+    transform(db_path=db)
+
+    anomalies = run_anomaly_detection(db_path=db)
+    valid_severities = {"CRITICAL", "WARNING", "INFO"}
+    for a in anomalies:
+        assert a["severity"] in valid_severities, f"Invalid severity: {a['severity']}"
+        assert "category" in a, "Missing category field"
+        assert "title" in a, "Missing title field"
+        assert "detail" in a, "Missing detail field"
+
+    # Should be sorted by severity
+    sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+    for i in range(1, len(anomalies)):
+        assert sev_order[anomalies[i]["severity"]] >= sev_order[anomalies[i-1]["severity"]], \
+            "Anomalies not sorted by severity"
+
+
+def test_anomaly_summary_counts(tmp_path):
+    raw = tmp_path / "raw"
+    db = tmp_path / "test.db"
+    write_batches(out_dir=raw, seed=7)
+    ingest_all(raw_dir=raw, db_path=db)
+    transform(db_path=db)
+
+    anomalies = run_anomaly_detection(db_path=db)
+    summary = anomaly_summary(anomalies)
+    assert summary["total"] == len(anomalies)
+    assert summary["CRITICAL"] + summary["WARNING"] + summary["INFO"] == summary["total"]

@@ -72,6 +72,8 @@ make test
 | **SCD2 slowly-changing dimensions** | `stg_deal_stage_events.sql` — reconstructs pipeline state at any point in time |
 | **Fuzzy deduplication** | `stg_accounts.sql` — normalize-and-group survivorship rule |
 | **Data quality framework** | `data_quality.sql` — 10 automated checks with PASS/WARN/FAIL |
+| **Column-level lineage** | `lineage.py` — parses all SQL to build a DAG of column dependencies across layers |
+| **Anomaly detection** | `anomaly_detection.sql` + `anomalies.py` — 6 statistical/business-rule anomaly checks |
 | **Star schema design** | `fact_deals`, `dim_accounts`, `dim_date` — optimized for BI queries |
 
 ### Business Intelligence
@@ -86,6 +88,12 @@ make test
 | **Cost per Won Deal** | Total source spend / deals won from that source |
 | **Stalled Deals** | Open deals with no activity in 30+ days |
 | **Pipeline Snapshot** | SCD2-reconstructed pipeline value at each month-end |
+| **Anomaly: Stale Pipeline** | Deals stuck in the same stage for >90 days |
+| **Anomaly: Revenue Concentration** | Single deals representing >15% of total pipeline |
+| **Anomaly: Rep Performance Shift** | Reps with win rate >50% below team average |
+| **Anomaly: Source Cost Spike** | Lead sources with cost-per-won-deal >2x overall average |
+| **Anomaly: Conversion Drop** | Stage conversion rates >30% below funnel average |
+| **Anomaly: Suspicious Amounts** | Reps with clusters of round-number deal amounts |
 
 ## Project Structure
 
@@ -96,14 +104,17 @@ CRM_Prototype/
 │   ├── generate.py          # synthetic data generator
 │   ├── ingest.py            # idempotent CSV → warehouse loader
 │   ├── transform.py         # SQL execution engine + DQ runner
+│   ├── lineage.py           # column-level lineage parser (SQL → DAG)
+│   ├── anomalies.py         # anomaly detection runner
 │   ├── pipeline.py          # end-to-end orchestrator
-│   └── dashboard.py         # HTML dashboard builder
+│   └── dashboard.py         # HTML dashboard + data export
 ├── sql/
 │   ├── staging/             # 7 staging transforms
 │   ├── marts/               # 7 mart tables (facts + dimensions)
-│   └── data_quality.sql     # 10 automated checks
+│   ├── data_quality.sql     # 10 automated checks
+│   └── anomaly_detection.sql # 6 anomaly detection queries
 ├── tests/
-│   └── test_pipeline.py     # 7 integration + unit tests
+│   └── test_pipeline.py     # 12 integration + unit tests
 ├── Makefile
 └── README.md
 ```
@@ -140,6 +151,10 @@ CRM_Prototype/
 
 **Self-contained HTML dashboard:** No server required. Opens in any browser, works offline. Uses Chart.js from CDN for interactive charts.
 
+**Column-level lineage via SQL parsing:** Rather than relying on external tools like sqlglot, the lineage parser uses regex-based extraction tuned to this project's SQL patterns. It maps every column from raw CSVs through staging to mart tables, producing a navigable DAG.
+
+**Statistical anomaly detection in SQL:** Anomaly queries compare each metric against its own baseline (team averages, historical rates, pipeline totals) rather than using fixed thresholds. This catches context-dependent outliers — a 10% win rate is fine for cold outbound but alarming for referrals.
+
 ## Tests
 
 ```
@@ -150,6 +165,11 @@ test_full_pipeline_dq                — no FAIL checks after full run
 test_staging_deduplicates_accounts   — staging has fewer accounts than raw
 test_stage_history_scd2              — every deal has exactly 1 current stage
 test_conversion_funnel_monotonic     — funnel counts decrease stage over stage
+test_lineage_parses_all_layers       — raw/staging/mart tables parsed with edges
+test_lineage_edges_reference_valid   — every edge points to valid source/target nodes
+test_anomaly_detection_runs          — anomaly queries execute and find alerts
+test_anomaly_severity_classification — all alerts have valid severity + required fields
+test_anomaly_summary_counts          — severity counts match total
 ```
 
 ## Extending This
