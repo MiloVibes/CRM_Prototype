@@ -143,6 +143,44 @@ body { background: var(--bg); color: var(--text-1); font-family: 'Inter', -apple
                        cursor: pointer; transition: all 0.15s; }
 .alert-filter button:hover { border-color: var(--text-3); }
 .alert-filter button.active { background: rgba(51,140,237,0.1); border-color: var(--s1); color: var(--s1); }
+
+/* ── Data Input ── */
+.input-section { margin-bottom: 24px; }
+.input-section h3 { font-size: 0.82rem; color: var(--text-2); font-weight: 600; margin-bottom: 12px;
+                     text-transform: uppercase; letter-spacing: 0.04em; }
+.drop-zone { border: 2px dashed var(--border); border-radius: 12px; padding: 40px 24px;
+             text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+.drop-zone:hover, .drop-zone.dragover { border-color: var(--s1); background: rgba(51,140,237,0.04); }
+.drop-zone p { color: var(--text-3); font-size: 0.82rem; }
+.drop-zone .dz-icon { font-size: 2rem; margin-bottom: 8px; }
+.drop-zone .dz-hint { font-size: 0.72rem; color: var(--text-3); margin-top: 8px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } }
+.form-field label { display: block; font-size: 0.72rem; color: var(--text-2); font-weight: 600;
+                    text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
+.form-field input, .form-field select { width: 100%; background: var(--surface-2); border: 1px solid var(--border);
+                                        border-radius: 8px; color: var(--text-1); padding: 10px 14px;
+                                        font-size: 0.82rem; font-family: inherit; outline: none;
+                                        transition: border-color 0.15s; }
+.form-field input:focus, .form-field select:focus { border-color: var(--s1); }
+.form-field input::placeholder { color: var(--text-3); }
+.form-field select option { background: var(--surface-2); color: var(--text-1); }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 8px;
+       font-size: 0.82rem; font-weight: 600; cursor: pointer; border: none; transition: all 0.15s; }
+.btn-primary { background: var(--s1); color: #fff; }
+.btn-primary:hover { background: #257de0; }
+.btn-secondary { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); }
+.btn-secondary:hover { border-color: var(--text-3); color: var(--text-1); }
+.btn-danger { background: rgba(235,98,99,0.12); color: var(--red); }
+.btn-danger:hover { background: rgba(235,98,99,0.2); }
+.user-deals-table { margin-top: 16px; }
+.user-deals-table .ud-actions { display: flex; gap: 8px; }
+.toast { position: fixed; bottom: 24px; right: 24px; background: var(--surface-2); border: 1px solid var(--border);
+         border-radius: 10px; padding: 14px 20px; font-size: 0.82rem; color: var(--text-1);
+         box-shadow: 0 8px 32px rgba(0,0,0,0.3); z-index: 100; animation: slideUp 0.3s ease; }
+.toast.success { border-color: var(--green); }
+.toast.error { border-color: var(--red); }
+@keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
@@ -604,9 +642,256 @@ function AlertsTab({ d }) {
   );
 }
 
+/* ── Data Input Tab ── */
+function DataInputTab({ userDeals, setUserDeals }) {
+  const [toast, setToast] = useState(null);
+  const [dragover, setDragover] = useState(false);
+  const [form, setForm] = useState({
+    deal_name: '', company: '', amount: '', stage: 'Lead', status: 'Open',
+    lead_source: 'Inbound Web', segment: 'SMB', owner_name: '', cycle_days: ''
+  });
+
+  const showToast = (msg, type) => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  /* CSV parsing */
+  const parseCSV = (text) => {
+    const lines = text.trim().split('\n');
+    if (lines.length < 2) return [];
+    const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_'));
+    return lines.slice(1).map((line, idx) => {
+      const vals = line.split(',').map(v => v.trim());
+      const row = {};
+      headers.forEach((h, i) => { row[h] = vals[i] || ''; });
+      return {
+        id: 'csv-' + Date.now() + '-' + idx,
+        deal_name: row.deal_name || row.deal || row.name || 'Deal ' + (idx + 1),
+        company: row.company || row.account || '',
+        amount: parseFloat(row.amount || row.value || row.revenue || '0') || 0,
+        stage: row.stage || row.current_stage || 'Lead',
+        status: row.status || row.deal_status || 'Open',
+        lead_source: row.lead_source || row.source || 'Other',
+        segment: row.segment || 'SMB',
+        owner_name: row.owner_name || row.rep || row.owner || '',
+        cycle_days: parseInt(row.cycle_days || row.cycle || '0') || 0,
+        _added: new Date().toISOString().slice(0, 16)
+      };
+    }).filter(r => r.amount > 0);
+  };
+
+  const handleFile = (file) => {
+    if (!file) return;
+    if (!file.name.endsWith('.csv')) {
+      showToast('Please upload a .csv file', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const deals = parseCSV(e.target.result);
+      if (deals.length === 0) {
+        showToast('No valid deals found in CSV', 'error');
+        return;
+      }
+      setUserDeals(prev => [...prev, ...deals]);
+      showToast(deals.length + ' deal' + (deals.length > 1 ? 's' : '') + ' imported', 'success');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragover(false);
+    handleFile(e.dataTransfer.files[0]);
+  };
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (!form.deal_name || !form.amount) {
+      showToast('Deal name and amount are required', 'error');
+      return;
+    }
+    const deal = {
+      ...form,
+      id: 'manual-' + Date.now(),
+      amount: parseFloat(form.amount) || 0,
+      cycle_days: parseInt(form.cycle_days || '0') || 0,
+      _added: new Date().toISOString().slice(0, 16)
+    };
+    setUserDeals(prev => [...prev, deal]);
+    setForm({ deal_name: '', company: '', amount: '', stage: 'Lead', status: 'Open',
+              lead_source: 'Inbound Web', segment: 'SMB', owner_name: '', cycle_days: '' });
+    showToast('Deal added successfully', 'success');
+  };
+
+  const removeDeal = (id) => {
+    setUserDeals(prev => prev.filter(d => d.id !== id));
+    showToast('Deal removed', 'success');
+  };
+
+  const clearAll = () => {
+    setUserDeals([]);
+    showToast('All user deals cleared', 'success');
+  };
+
+  const stages = ['Lead', 'Qualified', 'Proposal', 'Negotiation'];
+  const statuses = ['Open', 'Won', 'Lost'];
+  const sources = ['Inbound Web', 'Outbound Call', 'Referral', 'Partner', 'Event', 'Paid Social', 'Organic Search', 'Other'];
+  const segments = ['SMB', 'Mid-Market', 'Enterprise'];
+
+  return (
+    <>
+      <div className="grid">
+        {/* CSV Upload */}
+        <div className="card">
+          <div className="input-section">
+            <h3>Import from CSV</h3>
+            <div className={'drop-zone' + (dragover ? ' dragover' : '')}
+                 onDragOver={(e) => { e.preventDefault(); setDragover(true); }}
+                 onDragLeave={() => setDragover(false)}
+                 onDrop={handleDrop}
+                 onClick={() => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv';
+                                  inp.onchange = (e) => handleFile(e.target.files[0]); inp.click(); }}>
+              <div className="dz-icon">📂</div>
+              <p>Drop a CSV file here or click to browse</p>
+              <div className="dz-hint">
+                Expected columns: deal_name, company, amount, stage, status, lead_source, segment, owner_name, cycle_days
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Manual Entry */}
+        <div className="card">
+          <div className="input-section">
+            <h3>Add Deal Manually</h3>
+            <form onSubmit={handleFormSubmit}>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label>Deal Name *</label>
+                  <input value={form.deal_name} onChange={e => setForm({...form, deal_name: e.target.value})}
+                         placeholder="e.g. Acme Corp Upgrade" />
+                </div>
+                <div className="form-field">
+                  <label>Company</label>
+                  <input value={form.company} onChange={e => setForm({...form, company: e.target.value})}
+                         placeholder="e.g. Acme Corp" />
+                </div>
+                <div className="form-field">
+                  <label>Amount ($) *</label>
+                  <input type="number" min="0" step="100" value={form.amount}
+                         onChange={e => setForm({...form, amount: e.target.value})} placeholder="25000" />
+                </div>
+                <div className="form-field">
+                  <label>Stage</label>
+                  <select value={form.stage} onChange={e => setForm({...form, stage: e.target.value})}>
+                    {stages.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Status</label>
+                  <select value={form.status} onChange={e => setForm({...form, status: e.target.value})}>
+                    {statuses.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Lead Source</label>
+                  <select value={form.lead_source} onChange={e => setForm({...form, lead_source: e.target.value})}>
+                    {sources.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Segment</label>
+                  <select value={form.segment} onChange={e => setForm({...form, segment: e.target.value})}>
+                    {segments.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Rep Name</label>
+                  <input value={form.owner_name} onChange={e => setForm({...form, owner_name: e.target.value})}
+                         placeholder="e.g. Jane Smith" />
+                </div>
+                <div className="form-field">
+                  <label>Cycle Days</label>
+                  <input type="number" min="0" value={form.cycle_days}
+                         onChange={e => setForm({...form, cycle_days: e.target.value})} placeholder="30" />
+                </div>
+              </div>
+              <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
+                <button type="submit" className="btn btn-primary">+ Add Deal</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {/* User Deals Table */}
+      {userDeals.length > 0 && (
+        <div className="card full user-deals-table">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <h2 style={{ margin: 0 }}>Your Added Deals ({userDeals.length})</h2>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn-secondary" onClick={() => {
+                const csv = 'deal_name,company,amount,stage,status,lead_source,segment,owner_name,cycle_days\n' +
+                  userDeals.map(d => [d.deal_name, d.company, d.amount, d.stage, d.status,
+                                      d.lead_source, d.segment, d.owner_name, d.cycle_days].join(',')).join('\n');
+                const blob = new Blob([csv], { type: 'text/csv' });
+                const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+                a.download = 'user_deals.csv'; a.click();
+              }}>⬇ Export CSV</button>
+              <button className="btn btn-danger" onClick={clearAll}>✕ Clear All</button>
+            </div>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Deal</th><th>Company</th><th className="num">Amount</th><th>Stage</th>
+                <th>Status</th><th>Source</th><th>Segment</th><th>Rep</th><th>Added</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {userDeals.map(d => (
+                <tr key={d.id}>
+                  <td style={{ fontWeight: 500 }}>{d.deal_name}</td>
+                  <td>{d.company || '—'}</td>
+                  <td className="num">{fmt(d.amount)}</td>
+                  <td><span className="badge blue">{d.stage}</span></td>
+                  <td><span className={'badge ' + (d.status === 'Won' ? 'green' : d.status === 'Lost' ? 'red' : 'blue')}>{d.status}</span></td>
+                  <td style={{ fontSize: '0.75rem' }}>{d.lead_source}</td>
+                  <td style={{ fontSize: '0.75rem' }}>{d.segment}</td>
+                  <td>{d.owner_name || '—'}</td>
+                  <td style={{ fontSize: '0.72rem', color: 'var(--text-3)' }}>{d._added}</td>
+                  <td><button className="btn btn-danger" style={{ padding: '4px 10px', fontSize: '0.72rem' }}
+                              onClick={() => removeDeal(d.id)}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+        </div>
+      )}
+
+      {/* How it works */}
+      <div className="card full" style={{ marginTop: userDeals.length > 0 ? 14 : 0 }}>
+        <h2>How It Works</h2>
+        <div style={{ fontSize: '0.82rem', color: 'var(--text-2)', lineHeight: 1.7 }}>
+          <p style={{ marginBottom: 8 }}>Deals you add here are <strong style={{ color: 'var(--text-1)' }}>merged with the pipeline data</strong> and all KPIs, charts, and tables recalculate in real time.</p>
+          <p style={{ marginBottom: 8 }}>Everything runs <strong style={{ color: 'var(--text-1)' }}>entirely in your browser</strong> — no data is sent to any server. Your added deals persist in this tab session only.</p>
+          <p>Use the <strong style={{ color: 'var(--text-1)' }}>Export CSV</strong> button to save your deals before closing.</p>
+        </div>
+      </div>
+
+      {toast && <div className={'toast ' + toast.type}>{toast.msg}</div>}
+    </>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('overview');
+  const [userDeals, setUserDeals] = useState([]);
 
   useEffect(() => {
     fetch('./data.json').then(r => r.json()).then(setData);
@@ -614,7 +899,63 @@ function App() {
 
   if (!data) return <div style={{ padding: 40, color: '#8b92a5' }}>Loading…</div>;
 
-  const anomalyCount = (data.anomalies || []).length;
+  /* ── Merge user deals into pipeline data ── */
+  const merged = React.useMemo(() => {
+    if (userDeals.length === 0) return data;
+    const m = JSON.parse(JSON.stringify(data));
+    const k = m.kpis;
+
+    userDeals.forEach(d => {
+      k.total_deals += 1;
+      if (d.status === 'Won') { k.won += 1; k.total_revenue += d.amount; }
+      else if (d.status === 'Lost') { k.lost += 1; }
+      else { k.open_deals += 1; k.open_pipeline += d.amount; }
+    });
+    const closed = k.won + k.lost;
+    k.win_rate = closed > 0 ? Math.round(1000 * k.won / closed) / 10 : 0;
+
+    // Update avg_cycle with user won deals that have cycle_days
+    const userWonWithCycle = userDeals.filter(d => d.status === 'Won' && d.cycle_days > 0);
+    if (userWonWithCycle.length > 0 && data.kpis.avg_cycle) {
+      const origWon = data.kpis.won || 0;
+      const origTotal = (data.kpis.avg_cycle || 0) * origWon;
+      const userTotal = userWonWithCycle.reduce((s, d) => s + d.cycle_days, 0);
+      k.avg_cycle = Math.round(10 * (origTotal + userTotal) / (origWon + userWonWithCycle.length)) / 10;
+    }
+
+    // Merge into pipeline_by_stage for open deals
+    userDeals.filter(d => d.status === 'Open').forEach(d => {
+      const existing = m.pipeline_by_stage.find(s => s.stage === d.stage);
+      if (existing) { existing.deals += 1; existing.value += d.amount; }
+      else { m.pipeline_by_stage.push({ stage: d.stage, deals: 1, value: d.amount }); }
+    });
+
+    // Merge into source_roi
+    userDeals.forEach(d => {
+      const existing = m.source_roi.find(s => s.lead_source === d.lead_source);
+      if (existing) {
+        existing.total_deals += 1;
+        if (d.status === 'Won') { existing.deals_won += 1; existing.total_won_revenue += d.amount; }
+        const c = existing.deals_won + (existing.total_deals - existing.deals_won);
+        existing.win_rate_pct = c > 0 ? Math.round(1000 * existing.deals_won / c) / 10 : 0;
+      }
+    });
+
+    // Merge into segment
+    userDeals.forEach(d => {
+      const existing = m.segment.find(s => s.segment === d.segment);
+      if (existing) {
+        existing.deals += 1;
+        if (d.status === 'Won') { existing.won += 1; existing.revenue += d.amount; }
+        const c = existing.won + (existing.deals - existing.won);
+        existing.win_rate = c > 0 ? Math.round(1000 * existing.won / c) / 10 : 0;
+      }
+    });
+
+    return m;
+  }, [data, userDeals]);
+
+  const anomalyCount = (merged.anomalies || []).length;
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'sources', label: 'Sources & Segments' },
@@ -622,6 +963,7 @@ function App() {
     { id: 'lineage', label: 'Lineage' },
     { id: 'alerts', label: 'Alerts' + (anomalyCount > 0 ? ' (' + anomalyCount + ')' : '') },
     { id: 'dq', label: 'Data Quality' },
+    { id: 'input', label: '+ Add Data' + (userDeals.length > 0 ? ' (' + userDeals.length + ')' : '') },
   ];
 
   return (
@@ -632,7 +974,8 @@ function App() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
           <span className="tag">DATA ENGINEERING PORTFOLIO</span>
           <span style={{ fontSize: '0.68rem', color: 'var(--text-3)' }}>
-            Pipeline last run: {data.generated_at || '2026-11-30'} &middot; {(data.anomalies || []).length} anomalies &middot; {(data.lineage || {tables:[]}).tables.length} tables tracked
+            Pipeline last run: {merged.generated_at || '2026-11-30'} &middot; {(merged.anomalies || []).length} anomalies &middot; {(merged.lineage || {tables:[]}).tables.length} tables tracked
+            {userDeals.length > 0 && <> &middot; <span style={{ color: 'var(--s1)' }}>{userDeals.length} user deal{userDeals.length > 1 ? 's' : ''} added</span></>}
           </span>
         </div>
       </div>
@@ -645,12 +988,13 @@ function App() {
         ))}
       </div>
 
-      {tab === 'overview' && <OverviewTab d={data} />}
-      {tab === 'sources' && <SourcesTab d={data} />}
-      {tab === 'reps' && <RepsTab d={data} />}
-      {tab === 'lineage' && <LineageTab d={data} />}
-      {tab === 'alerts' && <AlertsTab d={data} />}
-      {tab === 'dq' && <DQTab d={data} />}
+      {tab === 'overview' && <OverviewTab d={merged} />}
+      {tab === 'sources' && <SourcesTab d={merged} />}
+      {tab === 'reps' && <RepsTab d={merged} />}
+      {tab === 'lineage' && <LineageTab d={merged} />}
+      {tab === 'alerts' && <AlertsTab d={merged} />}
+      {tab === 'dq' && <DQTab d={merged} />}
+      {tab === 'input' && <DataInputTab userDeals={userDeals} setUserDeals={setUserDeals} />}
     </>
   );
 }
