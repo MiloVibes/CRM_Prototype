@@ -17,8 +17,9 @@ def _query(con: sqlite3.Connection, sql: str) -> list[dict]:
 
 
 def export_dashboard_data(db_path: Path = WAREHOUSE_PATH) -> dict:
+    from datetime import datetime
     con = sqlite3.connect(db_path)
-    data = {}
+    data = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
 
     # KPIs
     kpis = _query(con, """
